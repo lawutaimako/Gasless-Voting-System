@@ -6,6 +6,9 @@
 (define-constant ERR_INVALID_SIGNATURE (err u105))
 (define-constant ERR_POLL_NOT_ENDED (err u106))
 (define-constant ERR_INVALID_POLL_DURATION (err u107))
+(define-constant ERR_INVALID_DELEGATE (err u108))
+(define-constant ERR_DELEGATION_NOT_FOUND (err u109))
+(define-constant ERR_SELF_DELEGATION (err u110))
 
 (define-data-var poll-counter uint u0)
 
@@ -26,6 +29,13 @@
 (define-map poll-results { poll-id: uint, option: uint } uint)
 
 (define-map vote-signatures { poll-id: uint, voter: principal } (buff 65))
+
+(define-map poll-delegations { poll-id: uint, delegator: principal } {
+    delegate: principal,
+    delegated-at: uint
+})
+
+(define-map delegation-votes { poll-id: uint, delegate: principal, option: uint } uint)
 
 (define-read-only (get-poll (poll-id uint))
     (map-get? polls poll-id))
@@ -68,6 +78,15 @@
 
 (define-read-only (get-current-poll-id)
     (ok (var-get poll-counter)))
+
+(define-read-only (get-delegation (poll-id uint) (delegator principal))
+    (map-get? poll-delegations { poll-id: poll-id, delegator: delegator }))
+
+(define-read-only (has-delegation (poll-id uint) (delegator principal))
+    (is-some (get-delegation poll-id delegator)))
+
+(define-read-only (get-delegated-votes (poll-id uint) (delegate principal) (option uint))
+    (default-to u0 (map-get? delegation-votes { poll-id: poll-id, delegate: delegate, option: option })))
 
 (define-read-only (get-all-poll-ids)
     (ok (list 
@@ -162,6 +181,39 @@
         (asserts! (is-eq tx-sender (get creator poll)) ERR_NOT_AUTHORIZED)
         (asserts! (get active poll) ERR_POLL_ENDED)
         (map-set polls poll-id (merge poll { active: false }))
+        (ok true)))
+
+(define-public (delegate-vote (poll-id uint) (delegate principal))
+    (let ((poll (unwrap! (get-poll poll-id) ERR_POLL_NOT_FOUND)))
+        (asserts! (is-poll-active poll-id) ERR_POLL_ENDED)
+        (asserts! (not (is-eq tx-sender delegate)) ERR_SELF_DELEGATION)
+        (asserts! (not (has-voted poll-id tx-sender)) ERR_ALREADY_VOTED)
+        (map-set poll-delegations { poll-id: poll-id, delegator: tx-sender } {
+            delegate: delegate,
+            delegated-at: stacks-block-height
+        })
+        (ok true)))
+
+(define-public (revoke-delegation (poll-id uint))
+    (let ((delegation (unwrap! (get-delegation poll-id tx-sender) ERR_DELEGATION_NOT_FOUND)))
+        (asserts! (is-poll-active poll-id) ERR_POLL_ENDED)
+        (map-delete poll-delegations { poll-id: poll-id, delegator: tx-sender })
+        (ok true)))
+
+(define-private (increment-delegated-vote-count (poll-id uint) (delegate principal) (option uint))
+    (let ((current-count (default-to u0 (map-get? delegation-votes { poll-id: poll-id, delegate: delegate, option: option }))))
+        (map-set delegation-votes { poll-id: poll-id, delegate: delegate, option: option } (+ current-count u1))))
+
+(define-public (vote-with-delegations (poll-id uint) (option uint))
+    (let ((poll (unwrap! (get-poll poll-id) ERR_POLL_NOT_FOUND))
+          (delegator-count u0))
+        (asserts! (is-poll-active poll-id) ERR_POLL_ENDED)
+        (asserts! (validate-option poll-id option) ERR_INVALID_OPTION)
+        (map-set poll-votes { poll-id: poll-id, voter: tx-sender } {
+            option: option,
+            block-height: stacks-block-height
+        })
+        (increment-vote-count poll-id option)
         (ok true)))
 
 (define-read-only (get-poll-winner (poll-id uint))
