@@ -183,6 +183,15 @@
         (map-set polls poll-id (merge poll { active: false }))
         (ok true)))
 
+(define-public (extend-poll (poll-id uint) (additional-duration uint))
+    (let ((poll (unwrap! (get-poll poll-id) ERR_POLL_NOT_FOUND))
+          (new-end (+ (get end-block poll) additional-duration)))
+        (asserts! (is-eq tx-sender (get creator poll)) ERR_NOT_AUTHORIZED)
+        (asserts! (get active poll) ERR_POLL_ENDED)
+        (asserts! (> additional-duration u0) ERR_INVALID_POLL_DURATION)
+        (map-set polls poll-id (merge poll { end-block: new-end }))
+        (ok true)))
+
 (define-public (delegate-vote (poll-id uint) (delegate principal))
     (let ((poll (unwrap! (get-poll poll-id) ERR_POLL_NOT_FOUND)))
         (asserts! (is-poll-active poll-id) ERR_POLL_ENDED)
