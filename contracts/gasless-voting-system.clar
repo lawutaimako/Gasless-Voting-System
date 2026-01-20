@@ -9,6 +9,7 @@
 (define-constant ERR_INVALID_DELEGATE (err u108))
 (define-constant ERR_DELEGATION_NOT_FOUND (err u109))
 (define-constant ERR_SELF_DELEGATION (err u110))
+(define-constant ERR_NO_VOTE_CAST (err u111))
 
 (define-data-var poll-counter uint u0)
 
@@ -36,6 +37,8 @@
 })
 
 (define-map delegation-votes { poll-id: uint, delegate: principal, option: uint } uint)
+
+(define-map poll-comments { poll-id: uint, voter: principal } (string-ascii 280))
 
 (define-read-only (get-poll (poll-id uint))
     (map-get? polls poll-id))
@@ -279,3 +282,12 @@
 
 (define-read-only (get-signature (poll-id uint) (voter principal))
     (map-get? vote-signatures { poll-id: poll-id, voter: voter }))
+
+(define-public (add-comment (poll-id uint) (comment (string-ascii 280)))
+    (let ((poll (unwrap! (get-poll poll-id) ERR_POLL_NOT_FOUND)))
+        (asserts! (has-voted poll-id tx-sender) ERR_NO_VOTE_CAST)
+        (map-set poll-comments { poll-id: poll-id, voter: tx-sender } comment)
+        (ok true)))
+
+(define-read-only (get-comment (poll-id uint) (voter principal))
+    (map-get? poll-comments { poll-id: poll-id, voter: voter }))
