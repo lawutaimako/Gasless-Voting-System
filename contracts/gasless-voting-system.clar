@@ -195,6 +195,13 @@
         (map-set polls poll-id (merge poll { end-block: new-end }))
         (ok true)))
 
+(define-public (transfer-poll-creator (poll-id uint) (new-creator principal))
+    (let ((poll (unwrap! (get-poll poll-id) ERR_POLL_NOT_FOUND)))
+        (asserts! (is-eq tx-sender (get creator poll)) ERR_NOT_AUTHORIZED)
+        (asserts! (get active poll) ERR_POLL_ENDED)
+        (map-set polls poll-id (merge poll { creator: new-creator }))
+        (ok true)))
+
 (define-public (delegate-vote (poll-id uint) (delegate principal))
     (let ((poll (unwrap! (get-poll poll-id) ERR_POLL_NOT_FOUND)))
         (asserts! (is-poll-active poll-id) ERR_POLL_ENDED)
