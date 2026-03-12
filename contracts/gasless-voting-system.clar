@@ -10,6 +10,7 @@
 (define-constant ERR_DELEGATION_NOT_FOUND (err u109))
 (define-constant ERR_SELF_DELEGATION (err u110))
 (define-constant ERR_NO_VOTE_CAST (err u111))
+(define-constant ERR_PUBLIC_KEY_NOT_FOUND (err u112))
 
 (define-data-var poll-counter uint u0)
 
@@ -30,6 +31,8 @@
 (define-map poll-results { poll-id: uint, option: uint } uint)
 
 (define-map vote-signatures { poll-id: uint, voter: principal } (buff 65))
+
+(define-map voter-public-keys principal (buff 33))
 
 (define-map poll-delegations { poll-id: uint, delegator: principal } {
     delegate: principal,
@@ -289,6 +292,61 @@
 
 (define-read-only (get-signature (poll-id uint) (voter principal))
     (map-get? vote-signatures { poll-id: poll-id, voter: voter }))
+
+(define-read-only (get-voter-public-key (voter principal))
+    (map-get? voter-public-keys voter))
+
+(define-public (set-voter-public-key (public-key (buff 33)))
+    (begin
+        (map-set voter-public-keys tx-sender public-key)
+        (ok true)))
+
+(define-private (get-contract-principal)
+    (as-contract tx-sender))
+
+(define-private (create-vote-payload-v2 (poll-id uint) (option uint) (voter principal))
+    {
+        contract: (get-contract-principal),
+        voter: voter,
+        poll-id: poll-id,
+        option: option
+    })
+
+(define-private (validate-signature-v2
+    (payload {
+        contract: principal,
+        voter: principal,
+        poll-id: uint,
+        option: uint
+    })
+    (signature (buff 65))
+    (public-key (buff 33)))
+    (secp256k1-verify
+        (sha256 (unwrap-panic (to-consensus-buff? payload)))
+        signature
+        public-key))
+
+(define-public (vote-gasless-registered
+    (poll-id uint)
+    (option uint)
+    (voter principal)
+    (signature (buff 65)))
+    (let (
+        (poll (unwrap! (get-poll poll-id) ERR_POLL_NOT_FOUND))
+        (public-key (unwrap! (get-voter-public-key voter) ERR_PUBLIC_KEY_NOT_FOUND))
+        (payload (create-vote-payload-v2 poll-id option voter))
+    )
+        (asserts! (is-poll-active poll-id) ERR_POLL_ENDED)
+        (asserts! (not (has-voted poll-id voter)) ERR_ALREADY_VOTED)
+        (asserts! (validate-option poll-id option) ERR_INVALID_OPTION)
+        (asserts! (validate-signature-v2 payload signature public-key) ERR_INVALID_SIGNATURE)
+        (map-set poll-votes { poll-id: poll-id, voter: voter } {
+            option: option,
+            block-height: stacks-block-height
+        })
+        (map-set vote-signatures { poll-id: poll-id, voter: voter } signature)
+        (increment-vote-count poll-id option)
+        (ok true)))
 
 (define-public (add-comment (poll-id uint) (comment (string-ascii 280)))
     (let ((poll (unwrap! (get-poll poll-id) ERR_POLL_NOT_FOUND)))
